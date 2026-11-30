@@ -81,6 +81,9 @@ impl ReadError {
 
     /// `jent_health_err`: map a non-empty set of health failure bits to the
     /// error reported for it, permanent failures first.
+    // [PROOF L-C4] = upstream jent_health_err on every u32 (permanent bits first; any
+    // non-empty mask ↦ error, never success). On defined bits: is_permanent ⟺ a
+    // permanent bit is set, and is_intermittent = ¬is_permanent.
     pub fn from_health(failure: HealthFailure) -> Self {
         if failure.contains(HealthFailure::RCT.permanent()) {
             return Self::RctPermanent;
