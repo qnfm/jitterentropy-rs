@@ -18,3 +18,12 @@ This rewrite is not considered production-valid until the following are complete
 ## Non-claims
 
 Each 32-byte output block is credited with at most 256 bits, collected from `roundup3((256 + safety) * osr)` non-stuck deltas under the assumption of at least `1/osr` bit of entropy per delta; that assumption must be established by the raw-noise assessment. Conditioning cannot create more entropy than the measured raw source provides.
+
+## Formal verification
+
+[`verification/PROOF.md`](verification/PROOF.md) gives the mathematical model, proofs (Kani-checked where
+marked), the math-to-code index and notes N-1..N-9 on deviations from upstream 3.8.0. It proves fail-closed
+reads, absorbing permanent failures, termination, equality of the health tests and cutoff tables with upstream
+3.8.0, and the entropy accounting of T-E2, which is conditional on the `1/osr` bit per delta assumption
+above. Those results bear on items 1, 2, 6 and 8. To reproduce them, see
+[`verification/README.md`](verification/README.md).

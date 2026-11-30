@@ -65,6 +65,7 @@ pub unsafe extern "C" fn jent_entropy_collector_free(ec: *mut rand_data) {
     }
 }
 
+// [PROOF L-X3] code(r, n) ≥ 0 ⟺ r = Ok, then = n = min(len, SSIZE_MAX) > 0; else ∈ [−11, −1].
 fn code(r: Result<(), ReadError>, ok: usize) -> isize {
     match r {
         Ok(()) => ok as isize,
@@ -92,6 +93,7 @@ pub unsafe extern "C" fn jent_read_entropy(
     data: *mut c_char,
     len: usize,
 ) -> isize {
+    // [PROOF L-X1] Guards return −1 without dereferencing ec or data.
     if ec.is_null() || (data.is_null() && len > 0) {
         return ReadError::NullCollector.c_code();
     }
@@ -125,6 +127,7 @@ pub unsafe extern "C" fn jent_read_entropy_safe(
     data: *mut c_char,
     len: usize,
 ) -> isize {
+    // [PROOF L-X2] Guards return −1 without dereferencing ecp or data.
     if ecp.is_null() || (data.is_null() && len > 0) {
         return ReadError::NullCollector.c_code();
     }
@@ -154,6 +157,7 @@ pub unsafe extern "C" fn jent_status(
     buf: *mut c_char,
     buflen: usize,
 ) -> c_int {
+    // [PROOF L-X4] Guards return −1 without dereferencing or formatting.
     if ec.is_null() || buf.is_null() || buflen == 0 {
         return -1;
     }
@@ -178,3 +182,7 @@ pub unsafe extern "C" fn jent_status(
 pub extern "C" fn jent_secure_memory_supported() -> c_int {
     0
 }
+
+#[cfg(kani)]
+#[path = "../verification/harness/ffi.rs"]
+mod verification;

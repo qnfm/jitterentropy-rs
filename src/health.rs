@@ -72,6 +72,8 @@ pub const LAG_WINDOW: u32 = 1 << 17;
 /// NTG.1 safety factor applied to the RCT cutoffs (`jent_rct_init(ec, 8)`).
 pub const NTG1_RCT_SAFETY: u32 = 8;
 
+// [PROOF L-H0] Cutoff tables of upstream 3.8.0 (jitterentropy-health.c), index osr − 1.
+// Intermittent ≤ permanent; monotone in osr; RCT_MEM_CUTOFF[i] = 107·(i + 1).
 pub const APT_CUTOFF: [u32; 20] = [
     325, 422, 459, 477, 488, 494, 499, 502, 505, 507, 508, 509, 510, 511, 512, 512, 512, 512, 512,
     512,
@@ -221,6 +223,8 @@ impl HealthState {
     /// Failure bits and the RCT-with-memory window are left untouched, as
     /// upstream. Returns `false` (and changes nothing but the RCT count) for an
     /// out-of-range `osr`.
+    // [PROOF L-H0] Accepts exactly 1 ≤ osr ≤ 20; C_RCT = 30·osr, C_RCT,P = 60·osr
+    // (NTG.1: ⌈·/8⌉); never modifies the failure mask F.
     pub fn init(&mut self, osr: u32, mode: HealthMode) -> bool {
         self.rct_count = 0;
         if osr == 0 || osr > MAX_OSR {
@@ -292,6 +296,10 @@ impl HealthState {
     /// `jent_health_duplicate`: carry the test state of the collector being
     /// replaced after an intermittent failure into its successor, primed so
     /// that a repetition of the failure is only reported as permanent.
+    // [PROOF L-H6] F unchanged; rct_count := C_RCT (a continued stuck run fails
+    // permanently after C_RCT,P − C_RCT more stuck deltas); lag state copied (Inv-LAG
+    // transfers). [PROOF N-4] The rct_mem priming is dead, as upstream: begin_block
+    // zeroes the window counter and the next insert then zeroes the count.
     pub fn duplicate_from(&mut self, old: &HealthState) {
         self.rct_count = self.rct_cutoff;
         self.rct_mem_count = old.rct_mem_cutoff;
@@ -313,6 +321,10 @@ impl HealthState {
     }
 
     /// `jent_stuck`: classify one delta and feed all health tests.
+    // [PROOF L-H5] stuck(Δ) ⟺ Δ = 0 ∨ Δ − h₀ = 0 ∨ (Δ − h₀) − (h₀ − h₁) = 0 over the lag
+    // history (h₀ newest). While priming (2 deltas) only the history is fed and the
+    // verdict is "stuck". F only grows, by defined bits only. Order as upstream
+    // jent_stuck: APT, lag, RCT, RCT-mem — all see every non-priming delta.
     pub fn stuck(&mut self, delta: u64) -> StuckVerdict {
         let delta2 = delta.wrapping_sub(self.lag_hist(0));
         let delta3 = delta2.wrapping_sub(self.lag_hist(0).wrapping_sub(self.lag_hist(1)));
@@ -337,6 +349,8 @@ impl HealthState {
         }
     }
 
+    // [PROOF L-H1] c' = stuck ? sat(c + 1) : 0; c = length of the current stuck run.
+    // RCT_P ⟺ c' ≥ C_P; RCT ⟺ c' = C < C_P (SP 800-90B §4.4.1).
     fn rct_insert(&mut self, stuck: bool) {
         if stuck {
             self.rct_count = self.rct_count.saturating_add(1);
@@ -357,6 +371,8 @@ impl HealthState {
         self.apt_observations = observations;
     }
 
+    // [PROOF L-H2] Disjoint windows of 512: the first Δ of a window is the base (B = 1);
+    // B counts repetitions of the base; APT_P ⟺ B ≥ C_P, APT ⟺ B = C < C_P (§4.4.2).
     fn apt_insert(&mut self, delta: u64) {
         if !self.apt_base_set {
             self.apt_reinit(delta, 1, 1);
@@ -385,6 +401,9 @@ impl HealthState {
         self.lag_history = [0; LAG_HISTORY];
     }
 
+    // [PROOF L-H3] Inv-LAG: n < 2^17 ∧ best < 8 ∧ ∀i. score_i ≤ n ∧ run ≤ succ ≤ n
+    // is preserved (no overflow, no out-of-bounds). Prediction = h_best; LAG_P ⟺ run ≥
+    // C_loc,P ∨ succ ≥ C_glob,P; LAG ⟺ otherwise run ≥ C_loc ∨ succ ≥ C_glob (§6.3.8).
     fn lag_insert(&mut self, delta: u64) {
         if (self.lag_observations as usize) < LAG_HISTORY {
             self.lag_history[self.lag_observations as usize] = delta;
@@ -425,6 +444,11 @@ impl HealthState {
     }
 
     /// Returns `true` when the recovery loop must be run by the caller.
+    // [PROOF L-H4] Inv-RCTM: ctr ≤ nosr ∧ (ctr = 0 ∨ count ≤ ⌈ctr/3⌉). Only every third
+    // slot of the window counts. Recovery ⟺ ¬in_recovery ∧ count = C (count := 0);
+    // RCT_MEM only inside a recovery; both bits only inside the window. [PROOF N-7]
+    // ctr is advanced here, before the caller's recovery (upstream: after); equal,
+    // because the recovery ends its own block with ctr = nosr.
     fn rct_mem_insert(&mut self, stuck: bool) -> bool {
         let mut recovery = false;
         if self.rct_mem_ctr == 0 {
@@ -519,3 +543,7 @@ mod tests {
         assert_eq!(new.rct_mem_count, old.rct_mem_cutoff);
     }
 }
+
+#[cfg(any(test, kani))]
+#[path = "../verification/harness/health.rs"]
+mod verification;

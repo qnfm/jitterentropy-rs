@@ -25,6 +25,7 @@ use crate::timer::{CallbackTimer, PlatformTimer, Timer};
 use crate::JENT_VERSION;
 
 /// `JENT_MIN_OSR`: smaller requested values (including 0) are raised to it.
+// [PROOF A-3] osr ∈ [3, 20] after clamping, as upstream 3.8.0.
 pub const MIN_OSR: u32 = 3;
 /// `JENT_MAX_OSR`: larger requested values are rejected.
 pub const MAX_OSR: u32 = crate::health::MAX_OSR;
@@ -53,6 +54,8 @@ const CHAIN_LABEL: &[u8] = b"jitterentropy-rs/v2 chain";
 
 /// `JENT_ADJUSTED_MEASURE_JITTER_LOOP_CTR`: number of non-stuck
 /// measurements per 256-bit block, `roundup3((256 + safety) * osr)`.
+// [PROOF L-C1] n_osr = roundup3((256 + 65·fips)·osr) ∈ [768, 6420]; n_osr/3 = 107·osr
+// = C_RCTmem in FIPS mode and < C_RCTmem otherwise (RCT-mem cannot fire outside FIPS).
 pub const fn measure_loop_count(osr: u32, fips: bool) -> u64 {
     let safety = if fips { ENTROPY_SAFETY_FACTOR } else { 0 } as u64;
     let n = (DATA_SIZE_BITS as u64 + safety) * osr as u64;
@@ -60,6 +63,7 @@ pub const fn measure_loop_count(osr: u32, fips: bool) -> u64 {
 }
 
 /// `jent_gcd64`
+// [PROOF L-C2] Euclid: the greatest common divisor; gcd(a, b) = 0 ⟺ a = b = 0.
 pub fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
     if a < b {
         core::mem::swap(&mut a, &mut b);
@@ -94,6 +98,8 @@ impl GcdAnalysis {
     }
 
     /// The GCD to divide future deltas by, or the power-up error.
+    // [PROOF L-C3] Ok(g) ⇒ 1 ≤ g < 2^31 − 1 ∧ g | every power-up delta: the division
+    // in `measure` is total (all-zero deltas give delta_sum = 0 < nelem ⇒ Err).
     pub fn verdict(&self, osr: u32) -> Result<u64, InitError> {
         if self.nelem == 0 {
             return Err(InitError::TimerNotMonotonic);
@@ -184,6 +190,9 @@ impl EntropyCollectorBuilder {
     }
 }
 
+// [PROOF D-STATE] S = (osr, flags, τ = prev_time, g = gcd, M = memory, η = health
+// incl. failure mask F, π = pool, startup_state, fips). Only `timer` is read from
+// the environment (A-1).
 pub struct EntropyCollector<T: Timer = PlatformTimer> {
     osr: u32,
     flags: Flags,
@@ -346,6 +355,9 @@ impl<T: Timer> EntropyCollector<T> {
         r
     }
 
+    // [PROOF D-POWERUP] 1 + 100 + 1024 health-tested measurements (FIPS cutoffs);
+    // rejects a zero delta, > 3 backwards steps, any health failure, a GCD verdict
+    // error (L-C3) and > 90 % stuck; returns g.
     fn power_up_test_inner(&mut self) -> Result<u64, InitError> {
         let map = |_: ReadError| InitError::TimerUnavailable;
         self.measure(Source::Combined, false).map_err(map)?;
@@ -399,6 +411,9 @@ impl<T: Timer> EntropyCollector<T> {
 
     /// `jent_entropy_collector_startup`: run the (FIPS/NTG.1 staged) start-up
     /// collection, resetting on health failures.
+    // [PROOF T-S3] Terminates: each pass either completes the staged start-up or
+    // resets, and every reset raises osr by ≥ 1 or fails (osr ≤ 20); nested resets
+    // use startup = false.
     fn startup(&mut self) -> Result<(), InitError> {
         loop {
             self.random_data()
@@ -425,6 +440,10 @@ impl<T: Timer> EntropyCollector<T> {
     /// original failure. Crate-private, as upstream: it is only invoked for
     /// reported intermittent failures (and during FIPS start-up), so it can
     /// never clear a permanent failure of a running collector.
+    // [PROOF N-2] Crate-private (fixed in e464470): called only by fill_bytes_safe on a
+    // reported intermittent error (⇒ FIPS ∧ no permanent bit, L-C4) and by FIPS
+    // start-up, so it never clears a permanent failure of a running collector (T-S2).
+    // On error F ⊇ old F ≠ ∅: the collector keeps failing.
     pub(crate) fn health_failure_reset(&mut self, startup: bool) -> Result<(), ReadError> {
         let old = self.health.clone();
         let r = self.health_failure_reset_inner(startup, &old);
@@ -482,6 +501,8 @@ impl<T: Timer> EntropyCollector<T> {
     /// them in FIPS/NTG.1 mode, as upstream. Outside FIPS mode upstream
     /// reports none; this crate still reports permanent failures, which also
     /// bounds the collection loop for a timer that is stuck for good.
+    // [PROOF N-1] F_rep = F in FIPS mode, F ∩ PERMANENT_MASK otherwise (upstream: ∅). The
+    // deviation reports permanent failures outside FIPS and makes T-S3 hold there.
     fn reported_failure(&self) -> HealthFailure {
         let f = self.health.failure();
         if self.fips {
@@ -504,6 +525,9 @@ impl<T: Timer> EntropyCollector<T> {
     /// `jent_read_entropy`: fill `out`, 32 bytes per collected block. On error
     /// `out` is wiped and nothing is returned. An empty `out` only queries the
     /// health status.
+    // [PROOF T-S1] Fail closed: Err(_) ⇒ out = 0^len, even if earlier blocks of the
+    // same call succeeded. [PROOF T-S2] F_rep ≠ ∅ ⇒ Err(from_health(F_rep)) before any
+    // timer read (health_status runs first).
     pub fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), ReadError> {
         if out.is_empty() {
             return self.health_status();
@@ -518,6 +542,8 @@ impl<T: Timer> EntropyCollector<T> {
     /// `jent_read_entropy_safe`: as [`Self::fill_bytes`], but an intermittent
     /// health failure resets the collector (see
     /// [`Self::health_failure_reset`]) and the read is retried.
+    // [PROOF T-S3] Each retry follows a successful reset, which raised osr by ≥ 1:
+    // at most MAX_OSR − MIN_OSR = 17 retries. Permanent errors are returned (T-S2).
     pub fn fill_bytes_safe(&mut self, out: &mut [u8]) -> Result<(), ReadError> {
         if out.is_empty() {
             return self.health_status();
@@ -553,6 +579,9 @@ impl<T: Timer> EntropyCollector<T> {
 
     /// One 256-bit block: collect, check health, squeeze.
     #[inline(never)]
+    // [PROOF D-BLOCK] B_k = Z[0..32] with Z = π.squeeze(64) over the deltas of this block;
+    // π := absorb(CHAIN ‖ Z[32..64]) (D-COND). Output only if F_rep = ∅ after
+    // collection. [PROOF T-E1] H(B_k | past) ≤ min(256, Σ_reads h).
     fn block(&mut self) -> Result<[u8; DATA_SIZE_BYTES], ReadError> {
         self.random_data()?;
         self.health_status()?;
@@ -567,6 +596,9 @@ impl<T: Timer> EntropyCollector<T> {
     }
 
     /// `jent_random_data`
+    // [PROOF T-E0] Completed: one priming measurement (absorbed, not health-tested)
+    // plus random_data_one; FIPS/NTG.1 start-up: one memory-only and one SHA-3-only
+    // block, each followed by jent_health_init (re-arms stuck priming).
     fn random_data(&mut self) -> Result<(), ReadError> {
         match self.startup_state {
             StartupState::Memory => {
@@ -594,6 +626,11 @@ impl<T: Timer> EntropyCollector<T> {
     /// `jent_random_data_one`: collect `measure_loop_count` measurements that
     /// are not stuck, or stop at the first reported health failure.
     #[inline(never)]
+    // [PROOF T-S3] Ends after n_osr non-stuck measurements or at F_rep ≠ ∅. Fewer than
+    // C_RCT,P = 60·osr consecutive stuck measurements precede RCT_P (L-H1), which is
+    // always reported (N-1): ≤ 2 + (n_osr + 1)·60·osr iterations (2 = stuck priming). The guard below is
+    // unreachable (L-C1). [PROOF T-E2] Under A-4 the block absorbs ≥ n_osr/osr ≥
+    // 256 + 65·fips bits.
     fn random_data_one(&mut self, source: Source) -> Result<(), ReadError> {
         let nosr = measure_loop_count(self.osr, self.fips);
         if nosr > u16::MAX as u64 || nosr < DATA_SIZE_BITS as u64 {
@@ -618,6 +655,9 @@ impl<T: Timer> EntropyCollector<T> {
     /// One measurement of `source`; returns the GCD-normalised delta and
     /// whether it is stuck (always `false` when `health` is off).
     #[inline(never)]
+    // [PROOF D-MEAS] Combined: 16 untimed reads seed the memory PRNG (only if memory),
+    // then Δ = (t − τ) mod 2^64 / g with g ≥ 1 (L-C3), τ := t; stuck test; hash loop;
+    // π := absorb(0x03 ‖ le64(Δ) ‖ digest). Reads per measurement: 17 or 1 (T-E0).
     fn measure(&mut self, source: Source, health: bool) -> Result<(u64, bool), ReadError> {
         let (domain, delta, mut digest) = match source {
             Source::Combined => {
@@ -661,6 +701,8 @@ impl<T: Timer> EntropyCollector<T> {
     /// Recovery branch of `jent_rct_mem_insert`: collect
     /// `RCT_MEM_RECOVERY_LOOPS` blocks into the pool with the normal noise
     /// source; a repetition of the failure is then reported.
+    // [PROOF L-H4 / N-7] Recursion depth 1: in_recovery is set, so no nested recovery
+    // is requested; each of the 10 inner blocks terminates by T-S3.
     fn rct_mem_recovery(&mut self) -> Result<(), ReadError> {
         let saved = self.startup_state;
         self.health.set_in_recovery(true);
@@ -945,3 +987,7 @@ mod tests {
         ec.fill_bytes(&mut out).expect("read after reset");
     }
 }
+
+#[cfg(any(test, kani))]
+#[path = "../verification/harness/collector.rs"]
+mod verification;

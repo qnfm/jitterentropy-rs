@@ -58,6 +58,7 @@ impl Flags {
 
     /// `jent_hashloop_cnt`: field 0 selects the default, field `n` selects
     /// 2^(n-1) loops, clamped to 128.
+    // [PROOF L-F1] = upstream jent_hashloop_cnt: f = bits 23..27; 1 if f = 0, else 2^(min(f, 8) − 1).
     pub const fn hash_loop(self) -> HashLoop {
         HashLoop::from_field(self.hash_loop_field())
     }
@@ -68,6 +69,8 @@ impl Flags {
 
     /// `jent_memsize`: size in bytes of the memory-access region selected by
     /// the (possibly auto) memory-size field.
+    // [PROOF L-F3] A power of two in [2^10, 2^29]; field 0 = default 2^18 (no cache-size
+    // detection, [PROOF N-6]).
     pub const fn memory_bytes(self) -> usize {
         let mut f = self.memsize_field();
         if f > MEMSIZE_FIELD_MAX {
@@ -82,6 +85,8 @@ impl Flags {
     }
 
     /// `jent_update_hashloop(flags, inc)`.
+    // [PROOF L-F2] = upstream jent_update_hashloop whenever it does not wrap; saturates at
+    // the field maximum instead ([PROOF N-3]); all other bits are preserved.
     pub const fn update_hashloop(self, inc: u32) -> Self {
         let mut f = self.hash_loop_field();
         if f == 0 && inc != 0 {
@@ -101,6 +106,9 @@ impl Flags {
     /// `jent_update_memsize(flags, inc)` without cache-size detection: an
     /// auto (0) field is pinned to `DEFAULT_MEMORY_BITS`, a set field grows
     /// by `inc`; both are clamped to 512 MiB.
+    // [PROOF L-F4] = upstream jent_update_memsize whenever it does not wrap; saturates
+    // ([PROOF N-3]); other bits preserved. [PROOF L-F5] The two fields are disjoint and
+    // their updates commute.
     pub const fn update_memsize(self, inc: u32) -> Self {
         let mut f = self.memsize_field();
         if f == 0 {
@@ -283,3 +291,7 @@ mod tests {
         assert_eq!(Flags(3 << 27).update_memsize(u32::MAX).memsize_field(), 20);
     }
 }
+
+#[cfg(any(test, kani))]
+#[path = "../verification/harness/flags.rs"]
+mod verification;
