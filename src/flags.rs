@@ -91,7 +91,7 @@ impl Flags {
                 f += 1;
             }
         }
-        f += inc;
+        f = f.saturating_add(inc);
         if f > HASHLOOP_FIELD_MAX {
             f = HASHLOOP_FIELD_MAX;
         }
@@ -106,7 +106,7 @@ impl Flags {
         if f == 0 {
             f = DEFAULT_MEMORY_BITS - MEMSIZE_OFFSET;
         } else {
-            f += inc;
+            f = f.saturating_add(inc);
         }
         if f > MEMSIZE_FIELD_MAX {
             f = MEMSIZE_FIELD_MAX;
@@ -267,6 +267,10 @@ mod tests {
         assert_eq!(Flags(7 << 23).update_hashloop(1).hash_loop_field(), 8);
         assert_eq!(Flags(8 << 23).update_hashloop(1).hash_loop_field(), 8);
         assert_eq!(Flags(1 << 5).update_hashloop(1).bits() & 0x1ff, 1 << 5);
+        assert_eq!(
+            Flags(3 << 23).update_hashloop(u32::MAX).hash_loop_field(),
+            8
+        );
     }
 
     #[test]
@@ -276,5 +280,6 @@ mod tests {
         assert_eq!(Flags(9 << 27).update_memsize(1).memsize_field(), 10);
         assert_eq!(Flags(20 << 27).update_memsize(1).memsize_field(), 20);
         assert_eq!(Flags(31 << 27).memory_bytes(), 512 * 1024 * 1024);
+        assert_eq!(Flags(3 << 27).update_memsize(u32::MAX).memsize_field(), 20);
     }
 }

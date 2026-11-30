@@ -422,8 +422,10 @@ impl<T: Timer> EntropyCollector<T> {
     /// loop and (unless set by the caller) a larger memory region, whose health
     /// tests continue from the old state such that a repetition of the failure
     /// is reported as permanent. On error the collector keeps reporting its
-    /// original failure.
-    pub fn health_failure_reset(&mut self, startup: bool) -> Result<(), ReadError> {
+    /// original failure. Crate-private, as upstream: it is only invoked for
+    /// reported intermittent failures (and during FIPS start-up), so it can
+    /// never clear a permanent failure of a running collector.
+    pub(crate) fn health_failure_reset(&mut self, startup: bool) -> Result<(), ReadError> {
         let old = self.health.clone();
         let r = self.health_failure_reset_inner(startup, &old);
         if r.is_err() {
