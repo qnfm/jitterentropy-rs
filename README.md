@@ -28,6 +28,36 @@ focused modules so that each part can be reviewed and tested independently.
 - This does not claim bit-for-bit equivalence with upstream output behavior.
 - This does not remove the need for per-platform timer and noise-source review.
 
+## Upstream alignment
+
+The collection loop, health tests, flags and C ABI follow upstream
+jitterentropy-library **3.8.0** (`JENT_VERSION` 3080000):
+
+- One measurement = memory-access loop (xoshiro128** walk), one time stamp,
+  delta to the previous time stamp divided by the timer GCD found by the
+  power-up test, stuck test, SHA3-256 hash loop, insertion into the pool.
+  The memory access therefore lies inside the measured interval.
+- A stuck measurement (zero delta, or zero first/second derivative) is
+  discarded and re-taken; it is never a read error by itself. It feeds the
+  RCT, which reports repeated stuck measurements.
+- Each 32-byte output block is produced after `roundup3((256 + s) * osr)`
+  non-stuck measurements, `s = 65` in FIPS/NTG.1 mode and 0 otherwise.
+- OSR: values below 3 are raised to 3, values above 20 are rejected.
+- Health tests (RCT, APT, lag predictor, RCT with memory) use the upstream
+  per-OSR cutoff tables, including the NTG.1 tables. Failures are sticky.
+  As upstream, intermittent failures are reported only in FIPS/NTG.1 mode;
+  unlike upstream, permanent failures are reported in every mode.
+- Flags use the 3.8.0 encoding (hash-loop field at bit 23, `JENT_FORCE_SECURE_MEM`).
+  `JENT_FORCE_INTERNAL_TIMER` fails with `ENOTIME` (no internal timer).
+- `jent_read_entropy(ec, NULL, 0)` returns the health status, lengths above
+  `SSIZE_MAX` are clamped, and `-11` is `JENT_ERR_SELFTEST`.
+- `jent_read_entropy_safe` / `EntropyCollector::fill_bytes_safe` reset the
+  collector in place on intermittent failures (higher OSR, hash loop and
+  memory size, health state carried over).
+
+Deliberate differences: the pool is SHAKE256 rather than XDRBG-256, and the
+memory size is not derived from the cache size (default 256 KiB).
+
 ## Crate layout
 
 ```text
@@ -36,7 +66,7 @@ src/
   collector.rs    Collector construction, startup tests, sampling, output
   timer.rs        Platform timer, callback timer, and Timer trait
   health.rs       Runtime health-test state
-  memory.rs       Optional memory disturbance source
+  memory.rs       Memory-access noise source
   conditioner.rs  Cryptographic conditioning interface
   status.rs       Status reporting structures
   flags.rs        Public configuration flags

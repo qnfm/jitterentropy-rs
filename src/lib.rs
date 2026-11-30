@@ -16,15 +16,16 @@ pub mod memory;
 pub mod status;
 pub mod timer;
 
-pub use collector::{EntropyCollector, EntropyCollectorBuilder};
+pub use collector::{EntropyCollector, EntropyCollectorBuilder, MAX_OSR, MIN_OSR};
 pub use error::{InitError, ReadError};
 pub use flags::{Flags, HashLoop, MemoryLimit};
+pub use health::HealthFailure;
 pub use status::Status;
 pub use timer::{CallbackTimer, PlatformTimer, Timer};
 
 pub const JENT_MAJVERSION: u32 = 3;
-pub const JENT_MINVERSION: u32 = 7;
-pub const JENT_PATCHLEVEL: u32 = 1;
+pub const JENT_MINVERSION: u32 = 8;
+pub const JENT_PATCHLEVEL: u32 = 0;
 pub const JENT_VERSION: u32 =
     JENT_MAJVERSION * 1_000_000 + JENT_MINVERSION * 10_000 + JENT_PATCHLEVEL * 100;
 

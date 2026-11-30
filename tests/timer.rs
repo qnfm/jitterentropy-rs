@@ -6,7 +6,7 @@ fn callback_timer_can_drive_collector() {
     let mut state = 0x6a09_e667_f3bc_c909u64;
 
     let mut ec = EntropyCollectorBuilder::new()
-        .flags(Flags::DISABLE_MEMORY_ACCESS)
+        .flags(Flags::empty())
         .build_with_callback(move || {
             state ^= state << 13;
             state ^= state >> 7;
