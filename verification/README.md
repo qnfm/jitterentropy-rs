@@ -27,6 +27,9 @@ cargo kani -Z stubbing --harness l_h3_lag_step
 python3 verification/scripts/bounds.py
 ```
 
+CI: [`.github/workflows/kani.yml`](../.github/workflows/kani.yml) runs `bounds.py` and all Kani harnesses
+(pinned Kani 0.68.0) on pushes and pull requests touching `src/` or `verification/`, and weekly.
+
 ## Status (Kani 0.68.0 / CBMC 6.11.0): 24/24 harnesses verified
 
 | Kani harness | Claim | Result |

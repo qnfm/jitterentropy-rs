@@ -1,0 +1,57 @@
+name: Formal verification
+
+on:
+  push:
+    branches: [main]
+    paths: [src/**, verification/**, Cargo.toml, .github/workflows/kani.yml]
+  pull_request:
+    paths: [src/**, verification/**, Cargo.toml, .github/workflows/kani.yml]
+  schedule:
+    - cron: "0 3 * * 1" # weekly, catches toolchain/dependency drift
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  KANI_VERSION: 0.68.0
+
+jobs:
+  bounds:
+    name: cutoff tables (bounds.py)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 verification/scripts/bounds.py
+
+  kani:
+    name: Kani harnesses
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Kani
+        id: cache-kani
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+            ~/.kani
+          key: kani-${{ runner.os }}-${{ env.KANI_VERSION }}
+      - name: Install Kani ${{ env.KANI_VERSION }}
+        if: steps.cache-kani.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --version "$KANI_VERSION" kani-verifier
+          cargo kani setup
+      - name: Run all harnesses
+        run: cargo kani -Z stubbing -j "$(nproc)" --output-format terse
